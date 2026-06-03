@@ -1,6 +1,7 @@
 import { type InstallConfiguration } from "../../types";
 import { WINBOAT_DIR } from "./constants";
 import { createLogger } from "../utils/log";
+import { sleep } from "../utils/interval";
 import { createNanoEvents, type Emitter } from "nanoevents";
 import { Winboat } from "./winboat";
 import { ContainerManager } from "./containers/container";
@@ -23,7 +24,7 @@ export enum InstallStates {
     INSTALLING_WINDOWS = "Installing Windows",
     COMPLETED = "Completed",
     INSTALL_ERROR = "Install Error",
-};
+}
 
 interface InstallEvents {
     stateChanged: (state: InstallStates) => void;
@@ -60,10 +61,6 @@ export class InstallManager {
         logger.info(`Preinstall: "${msg}"`);
     }
 
-    sleep(ms: number) {
-        return new Promise(resolve => setTimeout(resolve, ms));
-    }
-
     async createComposeFile() {
         this.changeState(InstallStates.CREATING_COMPOSE_FILE);
 
@@ -97,7 +94,7 @@ export class InstallManager {
 
         // Storage folder mapping
         const storageFolderIdx = composeContent.services.windows.volumes.findIndex(vol => vol.includes("/storage"));
-        
+
         if (storageFolderIdx === -1) {
             logger.warn("No /storage volume found in compose template, adding one...");
             composeContent.services.windows.volumes.push(`${this.conf.installFolder}:/storage`);
@@ -107,7 +104,7 @@ export class InstallManager {
 
         // Shared folder mapping
         const sharedFolderIdx = composeContent.services.windows.volumes.findIndex(vol => vol.includes("/shared"));
-        
+
         if (!this.conf.sharedFolderPath) {
             // Remove shared folder if not enabled
             if (sharedFolderIdx !== -1) {
@@ -117,7 +114,7 @@ export class InstallManager {
         } else {
             // Add or update shared folder
             const volumeStr = `${this.conf.sharedFolderPath}:/shared`;
-            
+
             if (sharedFolderIdx === -1) {
                 composeContent.services.windows.volumes.push(volumeStr);
                 logger.info(`Added shared folder: ${this.conf.sharedFolderPath}`);
@@ -222,7 +219,7 @@ export class InstallManager {
 
     async monitorContainerPreinstall() {
         // Sleep a bit to make sure the webserver is up in the container
-        await this.sleep(3000);
+        await sleep(3000);
 
         this.changeState(InstallStates.MONITORING_PREINSTALL);
         logger.info("Starting preinstall monitoring...");
@@ -254,7 +251,7 @@ export class InstallManager {
             }
 
             // Wait 500ms before next check
-            await this.sleep(500);
+            await sleep(500);
         }
     }
 
@@ -302,7 +299,7 @@ export class InstallManager {
                 logger.info(`API not responding yet, still waiting after ${(attempts * 5) / 60} minutes...`);
             }
 
-            await this.sleep(5000 - (performance.now() - start));
+            await sleep(5000 - (performance.now() - start));
         }
     }
 
