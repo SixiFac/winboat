@@ -17,9 +17,9 @@ import { openLink } from "../utils/openLink";
 import { MultiMonitorMode, WinboatConfig } from "./config";
 import { QMPManager } from "./qmp";
 import { assert } from "@vueuse/core";
-import { setIntervalImmediately } from "../utils/interval";
+import { clearIntervalSafe, setIntervalImmediately, sleep } from "../utils/interval";
 import { ExecFileAsyncError } from "./exec-helper";
-import { ContainerManager, ContainerStatus } from "./containers/container";
+import { ContainerAction, ContainerManager, ContainerStatus } from "./containers/container";
 import { CommonPorts, ContainerRuntimes, createContainer, getActiveHostPort } from "./containers/common";
 
 const nodeFetch: typeof import("node-fetch").default = require("node-fetch");
@@ -294,11 +294,7 @@ export class Winboat {
         const RDP_STATUS_WAIT_MS = 1000;
 
         // *** Health Interval ***
-        // Make sure we don't have any existing intervals
-        if (this.#healthInterval) {
-            clearInterval(this.#healthInterval);
-            this.#healthInterval = null;
-        }
+        this.#healthInterval = clearIntervalSafe(this.#healthInterval);
 
         this.#healthInterval = setInterval(async () => {
             const _isOnline = await this.getHealth();
@@ -313,11 +309,7 @@ export class Winboat {
         }, HEALTH_WAIT_MS);
 
         // *** Metrics Interval ***
-        // Make sure we don't have any existing intervals
-        if (this.#metricsInverval) {
-            clearInterval(this.#metricsInverval);
-            this.#metricsInverval = null;
-        }
+        this.#metricsInverval = clearIntervalSafe(this.#metricsInverval);
 
         this.#metricsInverval = setInterval(async () => {
             // If the guest is offline or updating, don't bother checking metrics
@@ -326,11 +318,7 @@ export class Winboat {
         }, METRICS_WAIT_MS);
 
         // *** RDP Connection Status Interval ***
-        // Make sure we don't have any existing intervals
-        if (this.#rdpConnectionStatusInterval) {
-            clearInterval(this.#rdpConnectionStatusInterval);
-            this.#rdpConnectionStatusInterval = null;
-        }
+        this.#rdpConnectionStatusInterval = clearIntervalSafe(this.#rdpConnectionStatusInterval);
 
         this.#rdpConnectionStatusInterval = setInterval(async () => {
             // If the guest is offline or updating, don't bother checking RDP status
@@ -351,11 +339,7 @@ export class Winboat {
         }, RDP_STATUS_WAIT_MS);
 
         // *** QMP Interval ***
-        // Make sure we don't have any existing intervals
-        if (this.#qmpInterval) {
-            clearInterval(this.#qmpInterval);
-            this.#qmpInterval = null;
-        }
+        this.#qmpInterval = clearIntervalSafe(this.#qmpInterval);
 
         // TODO: Remove if statement once this feature gets rolled out.
         if (this.#wbConfig?.config.experimentalFeatures) {
@@ -369,30 +353,18 @@ export class Winboat {
      */
     async destroyAPIIntervals() {
         logger.info("Destroying Winboat API intervals...");
-        if (this.#healthInterval) {
-            clearInterval(this.#healthInterval);
-            this.#healthInterval = null;
-            // Side-effect: Set isOnline to false
-            this.isOnline.value = false;
-        }
 
-        if (this.#metricsInverval) {
-            clearInterval(this.#metricsInverval);
-            this.#metricsInverval = null;
-        }
+        this.#healthInterval = clearIntervalSafe(this.#healthInterval);
+        this.isOnline.value = false;
 
-        if (this.#rdpConnectionStatusInterval) {
-            clearInterval(this.#rdpConnectionStatusInterval);
-            this.#rdpConnectionStatusInterval = null;
-            // Side-effect: Set rdpConnected to false
-            this.rdpConnected.value = false;
-        }
+        this.#metricsInverval = clearIntervalSafe(this.#metricsInverval);
+
+        this.#rdpConnectionStatusInterval = clearIntervalSafe(this.#rdpConnectionStatusInterval);
+        this.rdpConnected.value = false;
 
         if (this.#qmpInterval) {
-            clearInterval(this.#qmpInterval);
-            this.#qmpInterval = null;
+            this.#qmpInterval = clearIntervalSafe(this.#qmpInterval);
 
-            // Side effect: We must destroy the QMP Manager
             try {
                 if (this.qmpMgr && (await this.qmpMgr.isAlive())) {
                     this.qmpMgr.qmpSocket.destroy();
@@ -482,56 +454,40 @@ export class Winboat {
         }, QMP_WAIT_MS);
     }
 
-    async startContainer() {
-        logger.info("Starting WinBoat container...");
+    private async executeContainerAction(action: ContainerAction) {
+        const actionLabel = action.charAt(0).toUpperCase() + action.slice(1);
+        logger.info(`${actionLabel}ing WinBoat container...`);
         this.containerActionLoading.value = true;
         try {
-            await this.containerMgr!.container("start");
+            await this.containerMgr!.container(action);
+            logger.info(`Successfully ${action}ed WinBoat container`);
         } catch (e) {
-            logger.error("There was an error performing the container action.");
+            logger.error(`There was an error performing container action '${action}'.`);
             logger.error(e);
             throw e;
+        } finally {
+            this.containerActionLoading.value = false;
         }
-        logger.info("Successfully started WinBoat container");
-        this.containerActionLoading.value = false;
+    }
+
+    async startContainer() {
+        return this.executeContainerAction("start");
     }
 
     async stopContainer() {
-        logger.info("Stopping WinBoat container...");
-        this.containerActionLoading.value = true;
-        await this.containerMgr!.container("stop");
-        logger.info("Successfully stopped WinBoat container");
-        this.containerActionLoading.value = false;
+        return this.executeContainerAction("stop");
     }
 
     async restartContainer() {
-        logger.info("Restarting WinBoat container...");
-        this.containerActionLoading.value = true;
-        try {
-            await this.containerMgr!.container("restart");
-        } catch (e) {
-            logger.error("There was an error restarting the container.");
-            logger.error(e);
-            throw e;
-        }
-        logger.info("Successfully restarted WinBoat container");
-        this.containerActionLoading.value = false;
+        return this.executeContainerAction("restart");
     }
 
     async pauseContainer() {
-        logger.info("Pausing WinBoat container...");
-        this.containerActionLoading.value = true;
-        await this.containerMgr!.container("pause");
-        logger.info("Successfully paused WinBoat container");
-        this.containerActionLoading.value = false;
+        return this.executeContainerAction("pause");
     }
 
     async unpauseContainer() {
-        logger.info("Unpausing WinBoat container...");
-        this.containerActionLoading.value = true;
-        await this.containerMgr!.container("unpause");
-        logger.info("Successfully unpaused WinBoat container");
-        this.containerActionLoading.value = false;
+        return this.executeContainerAction("unpause");
     }
 
     // TODO: refactor / possibly remove this
@@ -756,10 +712,10 @@ export class Winboat {
         }
 
         // 5. Wait about ~3 seconds, then start scanning for health
-        await new Promise(resolve => setTimeout(resolve, 3000));
+        await sleep(3000);
         let _isOnline = await this.getHealth();
         while (!_isOnline) {
-            await new Promise(resolve => setTimeout(resolve, 1000));
+            await sleep(1000);
             _isOnline = await this.getHealth();
         }
         logger.info("Update completed, Winboat Guest Server is online");
