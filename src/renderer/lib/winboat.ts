@@ -266,18 +266,23 @@ export class Winboat {
 
         // This is a special interval which will never be destroyed
         setInterval(async () => {
-            const _containerStatus = await this.containerMgr!.getStatus();
+            try {
+                const _containerStatus = await this.containerMgr!.getStatus();
 
-            if (_containerStatus !== this.containerStatus.value) {
-                this.containerStatus.value = _containerStatus;
-                logger.info(`Winboat Container state changed to ${_containerStatus}`);
+                if (_containerStatus !== this.containerStatus.value) {
+                    this.containerStatus.value = _containerStatus;
+                    logger.info(`Winboat Container state changed to ${_containerStatus}`);
 
-                if (_containerStatus === ContainerStatus.RUNNING) {
-                    await this.containerMgr!.port(); // Cache active port mappings
-                    await this.createAPIIntervals();
-                } else {
-                    await this.destroyAPIIntervals();
+                    if (_containerStatus === ContainerStatus.RUNNING) {
+                        await this.containerMgr!.port(); // Cache active port mappings
+                        await this.createAPIIntervals();
+                    } else {
+                        await this.destroyAPIIntervals();
+                    }
                 }
+            } catch (e) {
+                logger.error("Error in container status monitoring interval");
+                logger.error(e);
             }
         }, 1000);
 
@@ -301,14 +306,19 @@ export class Winboat {
         }
 
         this.#healthInterval = setInterval(async () => {
-            const _isOnline = await this.getHealth();
-            if (_isOnline !== this.isOnline.value) {
-                this.isOnline.value = _isOnline;
-                logger.info(`Winboat Guest API went ${this.isOnline ? "online" : "offline"}`);
+            try {
+                const _isOnline = await this.getHealth();
+                if (_isOnline !== this.isOnline.value) {
+                    this.isOnline.value = _isOnline;
+                    logger.info(`Winboat Guest API went ${this.isOnline ? "online" : "offline"}`);
 
-                if (this.isOnline.value) {
-                    await this.checkVersionAndUpdateGuestServer();
+                    if (this.isOnline.value) {
+                        await this.checkVersionAndUpdateGuestServer();
+                    }
                 }
+            } catch (e) {
+                logger.error("Error in health check interval");
+                logger.error(e);
             }
         }, HEALTH_WAIT_MS);
 
@@ -322,7 +332,12 @@ export class Winboat {
         this.#metricsInverval = setInterval(async () => {
             // If the guest is offline or updating, don't bother checking metrics
             if (!this.isOnline.value || this.isUpdatingGuestServer.value) return;
-            this.metrics.value = await this.getMetrics();
+            try {
+                this.metrics.value = await this.getMetrics();
+            } catch (e) {
+                logger.error("Error fetching metrics");
+                logger.error(e);
+            }
         }, METRICS_WAIT_MS);
 
         // *** RDP Connection Status Interval ***
@@ -342,11 +357,16 @@ export class Winboat {
                 return;
             }
 
-            // Check RDP status
-            const _rdpConnected = await this.getRDPConnectedStatus();
-            if (_rdpConnected !== this.rdpConnected.value) {
-                this.rdpConnected.value = _rdpConnected;
-                logger.info(`RDP connection status changed to ${_rdpConnected ? "connected" : "disconnected"}`);
+            try {
+                // Check RDP status
+                const _rdpConnected = await this.getRDPConnectedStatus();
+                if (_rdpConnected !== this.rdpConnected.value) {
+                    this.rdpConnected.value = _rdpConnected;
+                    logger.info(`RDP connection status changed to ${_rdpConnected ? "connected" : "disconnected"}`);
+                }
+            } catch (e) {
+                logger.error("Error checking RDP connection status");
+                logger.error(e);
             }
         }, RDP_STATUS_WAIT_MS);
 
@@ -416,14 +436,19 @@ export class Winboat {
         }
     }
 
-    async getMetrics() {
+    async getMetrics(): Promise<Metrics> {
         const res = await nodeFetch(`${this.apiUrl}/metrics`, { signal: AbortSignal.timeout(FETCH_TIMEOUT) });
-        const metrics = (await res.json()) as Metrics;
-        return metrics;
+        if (!res.ok) {
+            throw new Error(`Metrics request failed with status ${res.status}`);
+        }
+        return (await res.json()) as Metrics;
     }
 
-    async getRDPConnectedStatus() {
+    async getRDPConnectedStatus(): Promise<boolean> {
         const res = await nodeFetch(`${this.apiUrl}/rdp/status`, { signal: AbortSignal.timeout(FETCH_TIMEOUT) });
+        if (!res.ok) {
+            throw new Error(`RDP status request failed with status ${res.status}`);
+        }
         const status = (await res.json()) as { rdpConnected: boolean };
         return status.rdpConnected;
     }
@@ -491,17 +516,25 @@ export class Winboat {
             logger.error("There was an error performing the container action.");
             logger.error(e);
             throw e;
+        } finally {
+            this.containerActionLoading.value = false;
         }
         logger.info("Successfully started WinBoat container");
-        this.containerActionLoading.value = false;
     }
 
     async stopContainer() {
         logger.info("Stopping WinBoat container...");
         this.containerActionLoading.value = true;
-        await this.containerMgr!.container("stop");
+        try {
+            await this.containerMgr!.container("stop");
+        } catch (e) {
+            logger.error("There was an error stopping the container.");
+            logger.error(e);
+            throw e;
+        } finally {
+            this.containerActionLoading.value = false;
+        }
         logger.info("Successfully stopped WinBoat container");
-        this.containerActionLoading.value = false;
     }
 
     async restartContainer() {
@@ -513,25 +546,40 @@ export class Winboat {
             logger.error("There was an error restarting the container.");
             logger.error(e);
             throw e;
+        } finally {
+            this.containerActionLoading.value = false;
         }
         logger.info("Successfully restarted WinBoat container");
-        this.containerActionLoading.value = false;
     }
 
     async pauseContainer() {
         logger.info("Pausing WinBoat container...");
         this.containerActionLoading.value = true;
-        await this.containerMgr!.container("pause");
+        try {
+            await this.containerMgr!.container("pause");
+        } catch (e) {
+            logger.error("There was an error pausing the container.");
+            logger.error(e);
+            throw e;
+        } finally {
+            this.containerActionLoading.value = false;
+        }
         logger.info("Successfully paused WinBoat container");
-        this.containerActionLoading.value = false;
     }
 
     async unpauseContainer() {
         logger.info("Unpausing WinBoat container...");
         this.containerActionLoading.value = true;
-        await this.containerMgr!.container("unpause");
+        try {
+            await this.containerMgr!.container("unpause");
+        } catch (e) {
+            logger.error("There was an error unpausing the container.");
+            logger.error(e);
+            throw e;
+        } finally {
+            this.containerActionLoading.value = false;
+        }
         logger.info("Successfully unpaused WinBoat container");
-        this.containerActionLoading.value = false;
     }
 
     // TODO: refactor / possibly remove this
@@ -543,39 +591,45 @@ export class Winboat {
         logger.info("Going to replace compose config");
         this.containerActionLoading.value = true;
 
-        const composeFilePath = this.containerMgr!.composeFilePath;
+        try {
+            const composeFilePath = this.containerMgr!.composeFilePath;
 
-        // 0. Stop the current container if it's online
-        if (this.containerStatus.value === ContainerStatus.RUNNING) {
-            await this.stopContainer();
+            // 0. Stop the current container if it's online
+            if (this.containerStatus.value === ContainerStatus.RUNNING) {
+                await this.stopContainer();
+            }
+
+            // 1. Compose down the current container
+            await this.containerMgr!.compose("down");
+
+            // 2. Create a backup directory if it doesn't exist
+            const backupDir = path.join(WINBOAT_DIR, "backup");
+
+            if (!fs.existsSync(backupDir)) {
+                fs.mkdirSync(backupDir);
+                logger.info(`Created compose backup dir: ${backupDir}`);
+            }
+
+            // 3. Move the current compose file to backup
+            const backupFile = `${Date.now()}-${path.basename(this.containerMgr!.composeFilePath)}`;
+            fs.renameSync(composeFilePath, path.join(backupDir, backupFile));
+            logger.info(`Backed up current compose at: ${path.join(backupDir, backupFile)}`);
+
+            // 4. Write new compose file
+            this.containerMgr!.writeCompose(composeConfig);
+            logger.info(`Wrote new compose file to: ${composeFilePath}`);
+
+            // 5. Deploy the container with the new compose file
+            await this.containerMgr!.compose("up");
+
+            logger.info("Replace compose config completed, successfully deployed new container");
+        } catch (e) {
+            logger.error("Failed to replace compose config");
+            logger.error(e);
+            throw e;
+        } finally {
+            this.containerActionLoading.value = false;
         }
-
-        // 1. Compose down the current container
-        await this.containerMgr!.compose("down");
-
-        // 2. Create a backup directory if it doesn't exist
-        const backupDir = path.join(WINBOAT_DIR, "backup");
-
-        if (!fs.existsSync(backupDir)) {
-            fs.mkdirSync(backupDir);
-            logger.info(`Created compose backup dir: ${backupDir}`);
-        }
-
-        // 3. Move the current compose file to backup
-        const backupFile = `${Date.now()}-${path.basename(this.containerMgr!.composeFilePath)}`;
-        fs.renameSync(composeFilePath, path.join(backupDir, backupFile));
-        logger.info(`Backed up current compose at: ${path.join(backupDir, backupFile)}`);
-
-        // 4. Write new compose file
-        this.containerMgr!.writeCompose(composeConfig);
-        logger.info(`Wrote new compose file to: ${composeFilePath}`);
-
-        // 5. Deploy the container with the new compose file
-        await this.containerMgr!.compose("up");
-
-        logger.info("Replace compose config completed, successfully deployed new container");
-
-        this.containerActionLoading.value = false;
     }
 
     async resetWinboat() {
@@ -706,8 +760,20 @@ export class Winboat {
 
     async checkVersionAndUpdateGuestServer() {
         // 1. Get the version of the guest server and compare it to the current version
-        const versionRes = await nodeFetch(`${this.apiUrl}/version`);
-        const version = (await versionRes.json()) as GuestServerVersion;
+        let version: GuestServerVersion;
+        try {
+            const versionRes = await nodeFetch(`${this.apiUrl}/version`, {
+                signal: AbortSignal.timeout(FETCH_TIMEOUT),
+            });
+            if (!versionRes.ok) {
+                throw new Error(`Version check failed with status ${versionRes.status}`);
+            }
+            version = (await versionRes.json()) as GuestServerVersion;
+        } catch (e) {
+            logger.error("Failed to fetch guest server version");
+            logger.error(e);
+            return;
+        }
 
         const appVersion = import.meta.env.VITE_APP_VERSION;
 

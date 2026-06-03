@@ -23,7 +23,7 @@ export enum InstallStates {
     INSTALLING_WINDOWS = "Installing Windows",
     COMPLETED = "Completed",
     INSTALL_ERROR = "Install Error",
-};
+}
 
 interface InstallEvents {
     stateChanged: (state: InstallStates) => void;
@@ -97,7 +97,7 @@ export class InstallManager {
 
         // Storage folder mapping
         const storageFolderIdx = composeContent.services.windows.volumes.findIndex(vol => vol.includes("/storage"));
-        
+
         if (storageFolderIdx === -1) {
             logger.warn("No /storage volume found in compose template, adding one...");
             composeContent.services.windows.volumes.push(`${this.conf.installFolder}:/storage`);
@@ -107,7 +107,7 @@ export class InstallManager {
 
         // Shared folder mapping
         const sharedFolderIdx = composeContent.services.windows.volumes.findIndex(vol => vol.includes("/shared"));
-        
+
         if (!this.conf.sharedFolderPath) {
             // Remove shared folder if not enabled
             if (sharedFolderIdx !== -1) {
@@ -117,7 +117,7 @@ export class InstallManager {
         } else {
             // Add or update shared folder
             const volumeStr = `${this.conf.sharedFolderPath}:/shared`;
-            
+
             if (sharedFolderIdx === -1) {
                 composeContent.services.windows.volumes.push(volumeStr);
                 logger.info(`Added shared folder: ${this.conf.sharedFolderPath}`);
@@ -319,6 +319,7 @@ export class InstallManager {
             this.changeState(InstallStates.INSTALL_ERROR);
             logger.error("Errors encountered, could not complete the installation steps.");
             logger.error(e);
+            this.emitter.emit("error", e instanceof Error ? e : new Error(String(e)));
             return;
         }
         this.changeState(InstallStates.COMPLETED);
