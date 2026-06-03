@@ -132,6 +132,7 @@ export class PodmanContainer extends ContainerManager {
         } catch (e) {
             containerLogger.error(`Failed to remove container '${this.containerName}'`);
             containerLogger.error(e);
+            throw e;
         }
     }
 
